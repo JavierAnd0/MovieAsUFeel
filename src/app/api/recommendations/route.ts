@@ -3,14 +3,17 @@ import { generateRecommendations } from "@/lib/engine/recommendationEngine";
 import { MOOD_MAP } from "@/lib/mood/moodMap";
 import type { TasteProfile } from "@/types/letterboxd";
 import type { MoodInput } from "@/types/mood";
+import { readBody } from "../readBody";
+
+export const maxDuration = 120;
 
 const MAX_FREE_TEXT_LENGTH = 500;
 const MAX_WATCHED_IDS = 5000;
 const MAX_PROFILE_GENRES = 20;
 const MAX_BODY_BYTES = 200_000;
-const MAX_ROUND = 5;
+const MAX_ROUND = 20;
 const MAX_SEEDS = 12;
-const MAX_EXCLUDED_IDS = 200;
+const MAX_EXCLUDED_IDS = 500; // up to 20 films per round
 const MAX_WATCHLIST_IDS = 150;
 const VALID_MOODS = new Set(Object.keys(MOOD_MAP));
 
@@ -51,7 +54,7 @@ function sanitizeTasteProfile(value: unknown): TasteProfile | null {
         .slice(0, MAX_PROFILE_GENRES)
     : [];
 
-  if (!username || topGenres.length === 0) return null;
+  if (topGenres.length === 0) return null;
 
   const genreAffinity: Record<string, number> = {};
   if (isRecord(value.genreAffinity)) {
@@ -76,6 +79,9 @@ function sanitizeTasteProfile(value: unknown): TasteProfile | null {
         .filter((seed) => seed.tmdbId > 0 && seed.title)
         .slice(0, MAX_SEEDS)
     : [];
+
+  // Guests have no username, only the favourites they picked
+  if (!username && seeds.length === 0) return null;
 
   const languages = Array.isArray(value.languages)
     ? value.languages.filter((l): l is string => typeof l === "string" && /^[a-z]{2,3}$/.test(l)).slice(0, 10)
@@ -125,14 +131,13 @@ function sanitizeMoodInput(value: unknown): MoodInput | null {
 
 export async function POST(req: NextRequest) {
   let body: unknown;
-  const contentLength = Number(req.headers.get("content-length") ?? 0);
-
-  if (contentLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "La petición es demasiado grande." }, { status: 413 });
-  }
 
   try {
-    body = await req.json();
+    const raw = await readBody(req, MAX_BODY_BYTES);
+    if (raw === null) {
+      return NextResponse.json({ error: "La petición es demasiado grande." }, { status: 413 });
+    }
+    body = JSON.parse(raw);
   } catch {
     return NextResponse.json({ error: "La petición no es válida." }, { status: 400 });
   }
@@ -149,7 +154,7 @@ export async function POST(req: NextRequest) {
 
   if (!tasteProfile || !moodInput) {
     return NextResponse.json(
-      { error: "El perfil o el estado de ánimo no son válidos. Vuelve a conectar tu Letterboxd." },
+      { error: "El perfil o el estado de ánimo no son válidos. Vuelve a empezar desde el inicio." },
       { status: 400 }
     );
   }

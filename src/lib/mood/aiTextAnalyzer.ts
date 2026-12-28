@@ -1,4 +1,5 @@
 import type { DiscoverParams } from "@/types/tmdb";
+import { isDailyQuota, quotaPauseMs } from "./quota";
 import { EMPTY_INTENT, type TextIntent } from "./textAnalyzer";
 
 // ─── Model chain ──────────────────────────────────────────────────────────
@@ -133,10 +134,10 @@ const genreIdList = (value: unknown): number[] =>
 
 /**
  * A free-tier quota is used up. `scope` says what is out: the whole provider
- * (OpenRouter's quota is per account) or just one model (Gemini's is per model).
+ * (OpenRouter's daily quota is per account) or just one model (any other limit).
  */
 class QuotaExhaustedError extends Error {
-  constructor(message: string, readonly scope: string) {
+  constructor(message: string, readonly scope: string, readonly pauseMs: number) {
     super(message);
   }
 }
@@ -178,7 +179,8 @@ async function callGemini(model: string, prompt: string): Promise<string> {
   if (!response.ok || result.error) {
     const msg: string = result?.error?.message ?? `HTTP ${response.status}`;
     if (response.status === 429 || result?.error?.status === "RESOURCE_EXHAUSTED") {
-      throw new QuotaExhaustedError(msg, `gemini:${model}`);
+      // Which quota ran out may only be in the error details, not in the message
+      throw new QuotaExhaustedError(msg, `gemini:${model}`, quotaPauseMs(JSON.stringify(result.error ?? msg)));
     }
     throw new Error(msg);
   }
@@ -208,13 +210,16 @@ async function callOpenRouter(model: string, prompt: string): Promise<string> {
     signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
   });
 
-  const result = await response.json();
+  const result = await response.json().catch(() => ({}));
 
   // Surface provider errors so the caller can try the next model
   if (!response.ok || result.error) {
     const msg: string = result?.error?.message ?? `HTTP ${response.status}`;
     // The daily free quota is per account, not per model: every other model would fail too
-    if (/per-day|daily|credits/i.test(msg)) throw new QuotaExhaustedError(msg, "openrouter");
+    if (isDailyQuota(msg)) throw new QuotaExhaustedError(msg, "openrouter", quotaPauseMs(msg));
+    if (response.status === 429 || result?.error?.code === 429) {
+      throw new QuotaExhaustedError(msg, `openrouter:${model}`, quotaPauseMs(msg));
+    }
     throw new Error(msg);
   }
 
@@ -277,10 +282,9 @@ async function askModel({ provider, model }: ModelRef, prompt: string): Promise<
 // example films is "lazy"; one more model gets a chance to do better before
 // we settle for it.
 //
-// When a quota runs out, that scope (a Gemini model, or all of OpenRouter)
-// keeps failing until it resets. Rather than spend seconds on doomed calls for
-// each search, it is skipped for a while.
-const QUOTA_PAUSE_MS = 30 * 60 * 1000;
+// When a quota runs out, that scope (one model, or all of OpenRouter) keeps
+// failing until it resets. Rather than spend seconds on doomed calls for each
+// search, it is skipped for a while.
 const pausedUntil = new Map<string, number>();
 
 const isPaused = ({ provider, model }: ModelRef) => {
@@ -311,7 +315,7 @@ export async function analyzeTextWithAI(text: string): Promise<TextIntent> {
       fallback = intent;
     } catch (err) {
       lastError = err;
-      if (err instanceof QuotaExhaustedError) pausedUntil.set(err.scope, Date.now() + QUOTA_PAUSE_MS);
+      if (err instanceof QuotaExhaustedError) pausedUntil.set(err.scope, Date.now() + err.pauseMs);
     }
   }
 

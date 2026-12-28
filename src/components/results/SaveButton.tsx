@@ -44,7 +44,7 @@ export default function SaveButton({ movie, variant = "icon", className = "" }: 
       aria-pressed={saved}
       aria-label={label}
       title={hint}
-      className={`grid size-9 place-items-center rounded-full border backdrop-blur-md transition-colors disabled:cursor-default ${
+      className={`grid size-11 place-items-center rounded-full border backdrop-blur-md transition-colors disabled:cursor-default ${
         saved
           ? "border-butaca-claro/60 bg-butaca/80 text-pantalla"
           : "border-linea-fuerte bg-sala/70 text-pantalla hover:bg-sala/90"

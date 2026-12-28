@@ -11,32 +11,33 @@ import ResultsToolbar, { type SortKey } from "@/components/results/ResultsToolba
 import FeaturedMovie from "@/components/results/FeaturedMovie";
 import MovieGrid from "@/components/results/MovieGrid";
 import {
-  DRAFT_STORAGE_KEY, RESULTS_STORAGE_KEY, fetchProfile, fetchRecommendations,
-  parseResultsQuery, readSession, sameQuery, writeSession,
+  DRAFT_STORAGE_KEY, RESULTS_STORAGE_KEY, fetchFavoritesProfile, fetchProfile, fetchRecommendations,
+  parseResultsQuery, readSavedProfile, readSession, samePerson, sameQuery, writeSession,
   type StoredResults,
 } from "@/lib/client/session";
 import { gel } from "@/lib/mood/moodColors";
 import { getWatchlistIds } from "@/lib/client/watchlist";
-import { useSeen } from "@/lib/client/seen";
-import type { TasteProfile } from "@/types/letterboxd";
+import { getSeenIds, useSeen } from "@/lib/client/seen";
 import type { RecommendedMovie } from "@/types/recommendation";
 
 const LOADING_MESSAGES = [
-  "Leyendo tu diario de Letterboxd",
-  "Cruzando tus géneros con tu estado de ánimo",
-  "Descartando lo que ya has visto",
+  "Preparando la sala",
+  "Cruzando géneros y estados de ánimo",
+  "Descartando lo ya visto",
   "Eligiendo la función de esta noche",
 ];
 
 type State =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; data: StoredResults };
+  /** `own` is false when the visitor opened somebody else's link. */
+  | { status: "ready"; data: StoredResults; own: boolean };
 
 function ResultsView() {
   const router = useRouter();
   const params = useSearchParams();
-  const query = useMemo(() => parseResultsQuery(new URLSearchParams(params.toString())), [params]);
+  const search = params.toString();
+  const query = useMemo(() => parseResultsQuery(new URLSearchParams(search)), [search]);
 
   const [state, setState] = useState<State>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -48,28 +49,30 @@ function ResultsView() {
   const [showSeen, setShowSeen] = useState(false);
   const { seenIds } = useSeen();
 
-  // Load: session cache → draft profile → fetch profile. Works for shared links too.
+  // Load: session cache → the visitor's saved profile, if the link is theirs → fetch profile.
   useEffect(() => {
     if (!query) { router.replace("/"); return; }
     let cancelled = false;
 
     (async () => {
+      const saved = readSavedProfile();
+      const own = !!saved && samePerson(saved, query);
       const cached = readSession<StoredResults>(RESULTS_STORAGE_KEY);
-      if (cached?.result && sameQuery(cached, query)) {
-        setState({ status: "ready", data: cached });
+      // Results stored before shownIds existed can't be compared or continued
+      if (cached?.shownIds && sameQuery(cached, query)) {
+        setState({ status: "ready", data: cached, own });
         return;
       }
       setState({ status: "loading" });
       try {
-        const draft = readSession<{ profile?: TasteProfile }>(DRAFT_STORAGE_KEY);
-        const profile = draft?.profile && draft.profile.username.toLowerCase() === query.username.toLowerCase()
-          ? draft.profile
-          : await fetchProfile(query.username);
-        const result = await fetchRecommendations(profile, query.moods, query.freeText, { watchlistIds: getWatchlistIds() });
+        const profile = own ? saved.profile
+          : query.username ? await fetchProfile(query.username)
+          : await fetchFavoritesProfile(query.favoriteIds);
+        const result = await fetchRecommendations(profile, query.moods, query.freeText, { watchlistIds: own ? getWatchlistIds() : [] });
         if (cancelled) return;
-        const data: StoredResults = { ...query, username: profile.username, profile, result, round: 0 };
+        const data: StoredResults = { ...query, profile, result, round: 0, shownIds: result.movies.map(m => m.tmdbId) };
         writeSession(RESULTS_STORAGE_KEY, data);
-        setState({ status: "ready", data });
+        setState({ status: "ready", data, own });
       } catch (err) {
         if (!cancelled) setState({ status: "error", message: err instanceof Error ? err.message : "Algo salió mal." });
       }
@@ -79,31 +82,40 @@ function ResultsView() {
   }, [query, router, attempt]);
 
   // Keep the onboarding draft in sync so "Cambiar estado de ánimo" lands on the mood step.
+  // Never from somebody else's link: the visitor would become that person.
   useEffect(() => {
-    if (state.status !== "ready") return;
-    const { profile, moods, freeText } = state.data;
-    writeSession(DRAFT_STORAGE_KEY, { step: "mood", username: profile.username, profile, selectedMoods: moods, freeText });
+    if (state.status !== "ready" || !state.own) return;
+    const { profile, favoriteIds, moods, freeText } = state.data;
+    writeSession(DRAFT_STORAGE_KEY, {
+      ...readSession<object>(DRAFT_STORAGE_KEY), // keeps the favourites' posters
+      step: "mood", username: profile.username, profile, favoriteIds, selectedMoods: moods, freeText,
+    });
   }, [state]);
 
   const loadMore = useCallback(async () => {
-    if (state.status !== "ready") return;
-    const { data } = state;
+    if (state.status !== "ready" || moreLoading) return;
+    const { data, own } = state;
     setMoreLoading(true);
     setNotice(null);
     try {
       const round = data.round + 1;
       const result = await fetchRecommendations(data.profile, data.moods, data.freeText, {
         round,
-        excludeIds: data.result.movies.map(m => m.tmdbId),
-        watchlistIds: getWatchlistIds(),
+        excludeIds: data.shownIds,
+        watchlistIds: own ? getWatchlistIds() : [],
       });
-      if (!result.movies.some(m => !m.alreadySeen)) {
+      // The server caps excludeIds, so make sure here too
+      const movies = result.movies.filter(m => !data.shownIds.includes(m.tmdbId));
+      const seenNow = [...data.profile.watchedTmdbIds, ...getSeenIds()];
+      if (movies.every(m => seenNow.includes(m.tmdbId))) {
         setNotice("No quedan más películas nuevas para esta combinación. Prueba con otro estado de ánimo.");
         return;
       }
-      const next: StoredResults = { ...data, result, round };
+      const next: StoredResults = {
+        ...data, round, result: { ...result, movies }, shownIds: [...data.shownIds, ...movies.map(m => m.tmdbId)],
+      };
       writeSession(RESULTS_STORAGE_KEY, next);
-      setState({ status: "ready", data: next });
+      setState({ status: "ready", data: next, own });
       setActiveGenre(null);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
@@ -111,22 +123,27 @@ function ResultsView() {
     } finally {
       setMoreLoading(false);
     }
-  }, [state]);
+  }, [state, moreLoading]);
 
   if (state.status === "loading") return <LoadingScreen />;
 
   if (state.status === "error") {
     return (
-      <CenteredMessage title="No pudimos preparar tu cartelera" body={state.message}>
+      <CenteredMessage title="No pudimos preparar la cartelera" body={state.message}>
         <button onClick={() => setAttempt(a => a + 1)} className="btn btn-primary">Reintentar</button>
         <Link href="/" className="btn btn-ghost">Volver al inicio</Link>
       </CenteredMessage>
     );
   }
 
-  const { profile, moods, freeText, result } = state.data;
-  // Marking a film as seen takes effect at once, without asking the server again
-  const movies = result.movies.map(m => (seenIds.includes(m.tmdbId) ? { ...m, alreadySeen: true } : m));
+  const { own, data: { profile, moods, freeText, result } } = state;
+  const inDiary = (m: RecommendedMovie) => profile.watchedTmdbIds.includes(m.tmdbId);
+  // Marking a film as seen takes effect at once, without asking the server again.
+  // On a shared link the diary is somebody else's: what they had seen isn't part of
+  // their selection, and "ya la viste" only speaks of the visitor.
+  const movies = own
+    ? result.movies.map(m => ({ ...m, alreadySeen: inDiary(m) || seenIds.includes(m.tmdbId) }))
+    : result.movies.filter(m => !inDiary(m)).map(m => ({ ...m, alreadySeen: seenIds.includes(m.tmdbId), blurb: inThirdPerson(m.blurb) }));
   const unseen = movies.filter(m => !m.alreadySeen);
   const seen = movies.filter(m => m.alreadySeen);
 
@@ -136,7 +153,7 @@ function ResultsView() {
         title="Nada encaja con esta combinación"
         body="Prueba con otros estados de ánimo o quita parte del texto que escribiste."
       >
-        <Link href="/" className="btn btn-primary">Cambiar estado de ánimo</Link>
+        <Link href="/" className="btn btn-primary">{own ? "Cambiar estado de ánimo" : "Haz la tuya"}</Link>
       </CenteredMessage>
     );
   }
@@ -152,7 +169,7 @@ function ResultsView() {
   );
 
   return (
-    <div className="relative min-h-dvh">
+    <main className="relative min-h-dvh">
       {moods.slice(0, 2).map((m, i) => (
         <div
           key={m}
@@ -168,6 +185,7 @@ function ResultsView() {
 
         <div className="mt-10 sm:mt-14">
           <ResultsHeader
+            own={own}
             profile={profile}
             moods={moods}
             freeText={freeText}
@@ -180,13 +198,13 @@ function ResultsView() {
 
         {featured && (
           <div className="mt-10">
-            <FeaturedMovie key={featured.tmdbId} movie={featured} onSelect={setSelectedId} />
+            <FeaturedMovie key={featured.tmdbId} movie={featured} own={own} onSelect={setSelectedId} />
           </div>
         )}
 
         {(rest.length > 0 || seen.length > 0) && (
           <section className="mt-14" aria-labelledby="more-title">
-            <h2 id="more-title" className="font-display mb-5 text-4xl text-pantalla">
+            <h2 id="more-title" data-focus-fallback className="font-display mb-5 text-4xl text-pantalla">
               {featured ? "También para esta noche" : "Ya las viste, pero encajan"}
             </h2>
             <ResultsToolbar
@@ -205,7 +223,7 @@ function ResultsView() {
               ) : (
                 <p className="py-10 text-center text-sm text-humo">
                   Ninguna película de {activeGenre?.toLowerCase()} en esta tanda.{" "}
-                  <button onClick={() => setActiveGenre(null)} className="text-laton underline underline-offset-4">Ver todos los géneros</button>
+                  <button onClick={() => setActiveGenre(null)} className="min-h-11 text-laton underline underline-offset-4">Ver todos los géneros</button>
                 </p>
               )}
             </div>
@@ -214,23 +232,21 @@ function ResultsView() {
 
         <div className="mt-16 flex flex-col items-center gap-3 text-center">
           <p className="text-sm text-humo">¿Ninguna te convence?</p>
-          <button onClick={loadMore} disabled={moreLoading} className="btn btn-ghost">
+          <button onClick={loadMore} aria-disabled={moreLoading} className="btn btn-ghost aria-disabled:opacity-40">
             {moreLoading && <LoadingSpinner size={15} />}
             {moreLoading ? "Buscando" : "Ver otras películas"}
           </button>
         </div>
-
-        <footer className="mt-16 text-center text-xs text-humo/60">
-          Datos de películas de{" "}
-          <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-humo">
-            The Movie Database (TMDB)
-          </a>
-        </footer>
       </div>
 
-      <MovieDetailModal movieId={selectedId} onClose={() => setSelectedId(null)} />
-    </div>
+      <MovieDetailModal movieId={selectedId} blurb={movies.find(m => m.tmdbId === selectedId)?.blurb} onClose={() => setSelectedId(null)} />
+    </main>
   );
+}
+
+/** The server explains each pick to the owner of the taste; a visitor reads about somebody else. */
+function inThirdPerson(blurb: string): string {
+  return blurb.replace("Porque te gustó", "Porque le gustó").replace("Encaja con tu gusto", "Encaja con su gusto");
 }
 
 function sortMovies(movies: RecommendedMovie[], sort: SortKey): RecommendedMovie[] {
@@ -260,13 +276,13 @@ function LoadingScreen() {
 
 function CenteredMessage({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-dvh items-center justify-center px-5">
+    <main className="flex min-h-dvh items-center justify-center px-5">
       <div className="max-w-md text-center">
         <h1 className="font-display text-5xl text-pantalla">{title}</h1>
         <p className="mb-8 mt-4 text-[15px] leading-relaxed text-humo">{body}</p>
         <div className="flex flex-wrap justify-center gap-2">{children}</div>
       </div>
-    </div>
+    </main>
   );
 }
 

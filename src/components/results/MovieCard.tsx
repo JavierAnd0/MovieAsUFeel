@@ -38,7 +38,7 @@ export default function MovieCard({ movie, onSelect }: Props) {
   const inDiary = movie.alreadySeen && !seenIds.includes(movie.tmdbId);
 
   return (
-    <article className={`group relative ${movie.alreadySeen ? "opacity-70 hover:opacity-100" : ""} transition-opacity`}>
+    <article className="group relative">
       <button
         onClick={() => onSelect(movie.tmdbId)}
         className="block w-full rounded-xl text-left"
@@ -67,22 +67,24 @@ export default function MovieCard({ movie, onSelect }: Props) {
 
         <div className="px-0.5 pt-3">
           <h3 className="line-clamp-2 text-[15px] font-semibold leading-snug text-pantalla">{movie.title}</h3>
-          <div className="mt-1 flex items-center gap-3 text-xs text-humo">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-humo">
             {movie.year > 0 && <span>{movie.year}</span>}
+            {movie.runtime && <span className="whitespace-nowrap">{movie.runtime} min</span>}
             <span className="inline-flex items-center gap-1">
               <Icon name="star" size={11} className="text-laton" />
               {movie.voteAverage.toFixed(1)}
             </span>
-            <MatchLabel score={movie.score} className="ml-auto" />
+            <MatchLabel score={movie.score} className="sm:ml-auto" />
           </div>
           {movie.genres.length > 0 && (
-            <p className="mt-1.5 truncate text-xs text-humo/80">{movie.genres.map(g => g.name).join(", ")}</p>
+            <p className="mt-1.5 truncate text-xs text-humo">{movie.genres.map(g => g.name).join(", ")}</p>
           )}
+          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-pantalla/80">{movie.blurb}</p>
         </div>
       </button>
 
       <SaveButton movie={toSaved(movie)} className="absolute right-2.5 top-2.5" />
-      {!inDiary && <SeenButton movie={movie} className="absolute right-2.5 top-[54px]" />}
+      {!inDiary && <SeenButton movie={movie} className="absolute right-2.5 top-[60px]" />}
     </article>
   );
 }

@@ -15,6 +15,7 @@ export default function MovieGrid({ movies, onSelect }: Props) {
       {movies.map(movie => (
         <motion.div
           key={movie.tmdbId}
+          data-film
           layout="position"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}

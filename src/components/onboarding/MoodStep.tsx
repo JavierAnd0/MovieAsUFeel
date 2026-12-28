@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import NavBar from "@/components/ui/NavBar";
 import StepIndicator from "./StepIndicator";
 import { MOOD_META } from "@/lib/mood/moodMap";
@@ -7,6 +8,7 @@ import { MOOD_ORDER, gel } from "@/lib/mood/moodColors";
 import type { MoodCategory } from "@/types/mood";
 
 type Props = {
+  /** Empty for people without Letterboxd. */
   username: string;
   selected: MoodCategory[];
   onToggle: (mood: MoodCategory) => void;
@@ -14,11 +16,14 @@ type Props = {
   onFreeTextChange: (value: string) => void;
   onBack: () => void;
   onSubmit: () => void;
+  onChangeProfile: () => void;
+  onForget: () => void;
+  headingRef: React.Ref<HTMLHeadingElement>;
 };
 
 const MAX_MOODS = 3;
 
-export default function MoodStep({ username, selected, onToggle, freeText, onFreeTextChange, onBack, onSubmit }: Props) {
+export default function MoodStep({ username, selected, onToggle, freeText, onFreeTextChange, onBack, onSubmit, onChangeProfile, onForget, headingRef }: Props) {
   // The room is lit by whatever gels are selected — one spill per mood.
   const spills = selected.length > 0 ? selected : null;
 
@@ -34,14 +39,26 @@ export default function MoodStep({ username, selected, onToggle, freeText, onFre
         <div className="light-spill" style={{ left: "30%", top: "10%", width: 640, height: 440, background: "rgba(207,164,94,0.07)" }} />
       )}
 
-      <NavBar onBack={onBack} backLabel={`@${username}`} right={<StepIndicator current={2} total={2} />} />
+      <NavBar onBack={onBack} backLabel={username ? `@${username}` : "Tus favoritas"} right={<StepIndicator current={2} total={2} />} />
 
       <form
         className="relative z-10 mx-auto w-full max-w-4xl flex-1 py-12"
         onSubmit={e => { e.preventDefault(); if (selected.length > 0) onSubmit(); }}
       >
+        <div className="mb-6 flex flex-wrap items-center gap-x-5 text-sm">
+          <p className="text-pantalla">{username ? `Hola, @${username}` : "Hola de nuevo"}</p>
+          <div className="flex gap-5">
+            <button type="button" onClick={onChangeProfile} className="min-h-11 text-humo underline underline-offset-4 hover:text-pantalla">
+              Cambiar perfil
+            </button>
+            <button type="button" onClick={onForget} className="min-h-11 text-humo underline underline-offset-4 hover:text-pantalla">
+              Olvidar mi perfil
+            </button>
+          </div>
+        </div>
+
         <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <h1 className="font-display text-pantalla" style={{ fontSize: "clamp(52px, 7vw, 96px)" }}>
+          <h1 ref={headingRef} tabIndex={-1} className="font-display text-pantalla" style={{ fontSize: "clamp(52px, 7vw, 96px)" }}>
             ¿Cómo te<br className="sm:hidden" /> sientes hoy?
           </h1>
           <p className="text-sm text-humo sm:pb-2" aria-live="polite">
@@ -102,7 +119,12 @@ export default function MoodStep({ username, selected, onToggle, freeText, onFre
             onChange={e => onFreeTextChange(e.target.value)}
             placeholder="Algo gracioso pero no infantil, que no dure más de dos horas…"
             className="field resize-none px-4 py-3"
+            aria-describedby="mood-text-privacy"
           />
+          <p id="mood-text-privacy" className="mt-2 text-xs leading-relaxed text-humo">
+            Este texto se envía a un servicio de IA externo para interpretarlo: no incluyas datos personales.{" "}
+            <Link href="/privacidad" className="-my-4 inline-block py-4 underline underline-offset-4 hover:text-pantalla">Más sobre tu privacidad</Link>
+          </p>
         </div>
 
         <button type="submit" disabled={selected.length === 0} className="btn btn-primary mt-6 h-14 w-full text-[15px]">

@@ -47,6 +47,10 @@ const MIN_VOTES_TEXT = 15;
 /** How much of the user's list is considered per request (most recent first). */
 const WATCHLIST_MAX = 60;
 const WATCHLIST_SEEDS = 2;
+/** Wanting to watch one film says little: it may only explain this many others. */
+const MAX_PER_WATCHLIST_SEED = 2;
+/** Diary size from which its genre balance is fully trusted. */
+const FULL_TRUST_FILMS = 20;
 /** A film the user already wants to watch gets this nudge when it fits. */
 const WATCHLIST_BONUS = 0.08;
 
@@ -224,6 +228,7 @@ async function analyzeFreeText(freeText?: string): Promise<TextBoosts> {
         people: ai.similarTo.length > 0 ? ai.people.filter((p) => mentions(freeText, p)) : ai.people,
         excludeKeywords: [...new Set([...ai.excludeKeywords, ...rules.excludeKeywords])],
       });
+      if (boosts.incomplete) return boosts; // not cached: a lookup failed
       if (textCache.size >= TEXT_CACHE_MAX) textCache.delete(textCache.keys().next().value!);
       textCache.set(cacheKey, { at: Date.now(), boosts });
       return boosts;
@@ -322,7 +327,7 @@ async function retrieveCandidates(
   //    "terror analógico" on a tired night still means analog horror.
   const textBase: Omit<DiscoverParams, "page"> = { ...base, "vote_average.gte": 0, "vote_count.gte": MIN_VOTES_TEXT };
   const references = new Set([...text.similarTo, ...text.examples].map((m) => m.id));
-  if (round === 0) text.examples.forEach((m) => add(m, { text: { example: true } }));
+  text.examples.forEach((m) => add(m, { text: { example: true } }));
   const textQueries: Promise<void>[] = [
     ...(text.keywordIds.length > 0
       ? [
@@ -342,7 +347,7 @@ async function retrieveCandidates(
     ),
     // Films like the ones named, never the named films themselves
     ...[...text.similarTo, ...text.examples.slice(0, 3)].map((ref) =>
-      collect(getMovieRecommendations(ref.id, round + 1), (m) => (references.has(m.id) ? null : { text: { similarTo: ref.title } })),
+      collect(getMovieRecommendations(ref.id, seedPage), (m) => (references.has(m.id) ? null : { text: { similarTo: ref.title } })),
     ),
   ];
   text.similarTo.forEach((m) => candidates.delete(m.id));
@@ -420,12 +425,16 @@ function genreSimilarity(a: number[], b: number[]): number {
   return union === 0 ? 0 : shared / union;
 }
 
+/** The film the explanation will name. */
+const mainSeed = (c: Candidate) => [...c.seeds].sort((a, b) => b.rating - a.rating)[0];
+
 const isGeneric = (c: Candidate) =>
   c.seeds.length === 0 && !c.onWatchlist && !c.text.example && !c.text.keywordSource && !c.text.person && !c.text.similarTo;
 
 /**
  * Greedy pick: best remaining film, minus a penalty for resembling what's already
  * chosen. Generic films are filler: past MAX_GENERIC they need to be clearly better.
+ * Past MAX_PER_WATCHLIST_SEED, films like a saved one only enter if nothing else is left.
  */
 function diversify(ranked: Candidate[], count: number): Candidate[] {
   const picked: Candidate[] = [];
@@ -437,7 +446,11 @@ function diversify(ranked: Candidate[], count: number): Candidate[] {
     pool.forEach((c, i) => {
       const similarity = Math.max(0, ...picked.map((p) => genreSimilarity(c.movie.genre_ids, p.movie.genre_ids)));
       const sameSeed = picked.filter((p) => p.seeds[0] && p.seeds[0].tmdbId === c.seeds[0]?.tmdbId).length;
-      const value = c.score - 0.1 * similarity - 0.03 * sameSeed - (enoughGeneric && isGeneric(c) ? 0.12 : 0);
+      const seed = mainSeed(c);
+      const enoughLikeSaved = seed?.fromWatchlist &&
+        picked.filter((p) => mainSeed(p)?.tmdbId === seed.tmdbId).length >= MAX_PER_WATCHLIST_SEED;
+      const value = c.score - 0.1 * similarity - 0.03 * sameSeed
+        - (enoughGeneric && isGeneric(c) ? 0.12 : 0) - (enoughLikeSaved ? 1 : 0);
       if (value > bestValue) { bestValue = value; bestIndex = i; }
     });
     picked.push(pool.splice(bestIndex, 1)[0]);
@@ -457,7 +470,7 @@ function buildBlurb(c: Candidate, genreNames: Map<number, string>, affinity: Map
 
   if (c.onWatchlist) parts.push("Está en tu lista");
 
-  const seed = [...c.seeds].sort((a, b) => b.rating - a.rating)[0];
+  const seed = mainSeed(c);
   if (seed?.fromWatchlist) {
     parts.push(`Parecida a ${seed.title}, que tienes en tu lista`);
   } else if (seed) {
@@ -497,6 +510,7 @@ function toRecommendedMovie(
       .map((id) => ({ id, name: genreNames.get(id) ?? "" }))
       .filter((g) => g.name),
     overview: movie.overview,
+    runtime: c.runtime || null, // TMDB uses 0 for unknown
     blurb: buildBlurb(c, genreNames, affinity, request),
     score: Math.round(c.score * 100),
     tmdbUrl: tmdbMovieUrl(movie.id),
@@ -524,8 +538,11 @@ export async function generateRecommendations(
   // Quoted back in the explanation only when short enough to read as a label
   const typed = (moodInput.freeText ?? "").trim();
   const request = typed.length <= 32 ? typed : "";
-  const affinity = genreAffinityOf(tasteProfile);
-  const maxAffinity = Math.max(...affinity.values(), 0.1);
+  const fullAffinity = genreAffinityOf(tasteProfile);
+  const maxAffinity = Math.max(...fullAffinity.values(), 0.1);
+  // Three favourites with a western among them don't make a western fan
+  const trust = Math.min(1, tasteProfile.filmCount / FULL_TRUST_FILMS);
+  const affinity = new Map([...fullAffinity].map(([id, v]) => [id, v * trust]));
   const discoverGenres = pickDiscoverGenres(mood, affinity, text.genreIds);
 
   const retrieved = await retrieveCandidates(tasteProfile, mood, text, discoverGenres, round, watchlistIds);

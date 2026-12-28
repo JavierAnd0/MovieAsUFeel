@@ -21,7 +21,7 @@ export async function GET() {
       return NextResponse.json({ movies: [] });
     }
 
-    // Pick a random page (1–8) so the carousel varies on every load
+    // Pick a random page (1–8) so the carousel varies each time the shared cache expires
     const page = Math.floor(Math.random() * 8) + 1;
 
     const url = new URL(`${BASE}/movie/popular`);
@@ -53,7 +53,7 @@ export async function GET() {
       posterPath: m.poster_path,
     }));
 
-    return NextResponse.json({ movies });
+    return NextResponse.json({ movies }, { headers: { "Cache-Control": "public, s-maxage=600" } });
   } catch (err) {
     // Network error, timeout, JSON parse failure — always return valid JSON
     console.error("[/api/popular] Unexpected error:", err);

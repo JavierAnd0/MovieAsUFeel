@@ -15,20 +15,44 @@ function apiKey() {
   return key;
 }
 
-async function tmdbFetch<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {
+export class TMDBNotFoundError extends Error {}
+
+// TMDB allows about 40 requests per second. One queue for every caller, since
+// a single recommendation fans out into dozens of lookups.
+// shortcut: per process and counts requests in flight, not per second; use a shared rate limiter if TMDB starts answering 429.
+const MAX_CONCURRENT = 15;
+let active = 0;
+const waiting: Array<() => void> = [];
+
+async function withSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (active >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve));
+  else active++;
+  try {
+    return await run();
+  } finally {
+    const next = waiting.shift();
+    if (next) next(); // hands the slot over, so `active` doesn't change
+    else active--;
+  }
+}
+
+export async function tmdbFetch<T>(path: string, params: Record<string, string | number> = {}): Promise<T> {
   const url = new URL(`${BASE}${path}`);
   url.searchParams.set("api_key", apiKey());
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, String(v));
   }
-  const res = await fetch(url.toString(), {
-    next: { revalidate: 0 },
-    signal: AbortSignal.timeout(8000),
+  return withSlot(async () => {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 }, // Next only stores 200s; TMDB's terms allow up to 6 months
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status === 404) throw new TMDBNotFoundError(`TMDB ${path} → 404`);
+    if (!res.ok) {
+      throw new Error(`TMDB ${path} → ${res.status} ${res.statusText}`);
+    }
+    return (await res.json()) as T;
   });
-  if (!res.ok) {
-    throw new Error(`TMDB ${path} → ${res.status} ${res.statusText}`);
-  }
-  return res.json() as Promise<T>;
 }
 
 export async function searchMovie(

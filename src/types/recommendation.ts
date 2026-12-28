@@ -6,6 +6,7 @@ export type RecommendedMovie = {
   voteAverage: number;
   genres: Array<{ id: number; name: string }>;
   overview: string;
+  runtime: number | null; // minutes
   blurb: string;
   score: number;
   tmdbUrl: string;

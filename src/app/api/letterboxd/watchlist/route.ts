@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { LetterboxdNotFoundError } from "@/lib/letterboxd/parser";
+import { normalizeUsername } from "@/lib/letterboxd/username";
 import { fetchLetterboxdWatchlist } from "@/lib/letterboxd/watchlist";
 
-const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{2,30}$/;
-
 export async function GET(req: NextRequest) {
-  const username = req.nextUrl.searchParams.get("username")?.trim();
+  const username = normalizeUsername(req.nextUrl.searchParams.get("username") ?? "");
 
-  if (!username || !USERNAME_PATTERN.test(username)) {
+  if (!username) {
     return NextResponse.json({ error: "Ese usuario no es válido." }, { status: 400 });
   }
 
