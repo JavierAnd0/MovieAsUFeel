@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import Icon from "@/components/ui/Icon";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import SaveButton from "@/components/results/SaveButton";
+import SeenButton from "@/components/results/SeenButton";
 
 type MovieDetail = {
   id: number;
@@ -185,6 +186,7 @@ function ModalInner({ movieId, onClose }: { movieId: number; onClose: () => void
                   voteAverage: data.voteAverage,
                 }}
               />
+              <SeenButton variant="full" movie={{ tmdbId: data.id, title: data.title }} />
               <a href={`https://letterboxd.com/tmdb/${data.id}/`} target="_blank" rel="noopener noreferrer" className="btn btn-ghost">
                 Abrir en Letterboxd <Icon name="external" size={14} />
               </a>

@@ -4,6 +4,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import Icon from "@/components/ui/Icon";
 import SaveButton from "./SaveButton";
+import SeenButton from "./SeenButton";
 import { MatchLabel, toSaved } from "./MovieCard";
 import { posterUrl } from "@/lib/tmdb/client";
 import type { RecommendedMovie } from "@/types/recommendation";
@@ -65,6 +66,7 @@ export default function FeaturedMovie({ movie, onSelect }: { movie: RecommendedM
               <Icon name="play" size={14} /> Ver detalles y tráiler
             </button>
             <SaveButton movie={toSaved(movie)} variant="full" />
+            <SeenButton movie={movie} variant="full" />
           </div>
         </div>
       </div>

@@ -5,7 +5,7 @@ import type { TasteProfile } from "@/types/letterboxd";
 import type { MoodInput } from "@/types/mood";
 
 const MAX_FREE_TEXT_LENGTH = 500;
-const MAX_WATCHED_IDS = 500;
+const MAX_WATCHED_IDS = 5000;
 const MAX_PROFILE_GENRES = 20;
 const MAX_BODY_BYTES = 200_000;
 const MAX_ROUND = 5;
