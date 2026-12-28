@@ -24,8 +24,9 @@ const CACHE_TTL_MS = 60 * 60 * 1000;
 
 const cache = new Map<string, { at: number; films: WatchlistFilm[] }>();
 
+// &amp; goes last: decoding it first would turn "&amp;lt;" into "<"
 const decodeEntities = (s: string) =>
-  s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  s.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /** "Perfect Days (2023)" → { title: "Perfect Days", year: 2023 } */
 function parseEntries(html: string): Array<{ title: string; year?: number }> {
