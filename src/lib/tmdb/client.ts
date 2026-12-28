@@ -2,6 +2,7 @@ import type {
   TMDBSearchResponse,
   TMDBDiscoverResponse,
   TMDBGenre,
+  TMDBMovie,
   TMDBMovieDetail,
   DiscoverParams,
 } from "@/types/tmdb";
@@ -62,6 +63,17 @@ export type TMDBPerson = { id: number; name: string; popularity: number; known_f
 export async function searchPerson(query: string): Promise<TMDBPerson[]> {
   const data = await tmdbFetch<{ results: TMDBPerson[] }>("/search/person", { query });
   return data.results;
+}
+
+type CreditedMovie = TMDBMovie & { job?: string; character?: string };
+
+/** Films a person really directed or acted in; `with_people` would also match producers and "thanks" credits. */
+export async function getPersonMovies(id: number): Promise<{ directed: TMDBMovie[]; acted: TMDBMovie[] }> {
+  const data = await tmdbFetch<{ cast: CreditedMovie[]; crew: CreditedMovie[] }>(`/person/${id}/movie_credits`, { language: "es-ES" });
+  return {
+    directed: data.crew.filter((m) => m.job === "Director"),
+    acted: data.cast.filter((m) => !/\b(self|himself|herself|archive|uncredited)\b/i.test(m.character ?? "")),
+  };
 }
 
 // Film details barely change, and the same films come up again and again

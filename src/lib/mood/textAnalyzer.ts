@@ -72,13 +72,15 @@ const THEME_RULES: Array<{ patterns: string[]; keywords: string[]; examples?: st
 // ─── Negation detection ────────────────────────────────────────────────────
 // Returns true if the keyword appears directly after a negation word
 // in the original text (within a ~35-char window).
-const NEGATION_WORDS = ["no ", "nada de ", "sin ", "evita ", "evitar ", "nada ", "tampoco "];
+// Whole words only: "coreano de venganza" is not "no … venganza".
+const NEGATION = /[^\p{L}](?:no|nada|sin|evita|evitar|tampoco)\s/u;
 
 function isNegated(lower: string, pattern: string): boolean {
   let idx = lower.indexOf(pattern);
   while (idx !== -1) {
-    const before = lower.slice(Math.max(0, idx - 35), idx);
-    if (NEGATION_WORDS.some((neg) => before.includes(neg))) return true;
+    // One extra character of context, to tell where the first word starts
+    const before = ` ${lower}`.slice(Math.max(0, idx - 35), idx + 1);
+    if (NEGATION.test(before)) return true;
     idx = lower.indexOf(pattern, idx + 1);
   }
   return false;

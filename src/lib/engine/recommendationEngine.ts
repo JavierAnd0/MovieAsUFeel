@@ -1,6 +1,6 @@
-import { discoverMovies, getGenreList, getMovieDetail, getMovieRecommendations, tmdbMovieUrl } from "@/lib/tmdb/client";
+import { discoverMovies, getGenreList, getMovieDetail, getMovieRecommendations, getPersonMovies, tmdbMovieUrl } from "@/lib/tmdb/client";
 import { MOOD_MAP } from "@/lib/mood/moodMap";
-import { KEYWORD_LABEL, mergeMoodProfiles, type MoodProfile } from "@/lib/mood/moodProfile";
+import { KEYWORD_LABEL, mergeMoodProfiles, moodGenreFit, suitsMood, type MoodProfile } from "@/lib/mood/moodProfile";
 import { analyzeText } from "@/lib/mood/textAnalyzer";
 import { analyzeTextWithAI, hasTextModel } from "@/lib/mood/aiTextAnalyzer";
 import { NO_TEXT, resolveTextIntent, type TextBoosts } from "@/lib/mood/textResolver";
@@ -12,7 +12,7 @@ import type { RecommendedMovie, RecommendationsResponse } from "@/types/recommen
 /*
  * How a recommendation is made
  * ────────────────────────────
- * 1. Retrieve candidates from three independent sources:
+ * 1. Retrieve candidates from independent sources, the first being the main one:
  *      a. "more like the films you loved" — TMDB recommendations for the user's seeds
  *      b. films tagged with the mood's tone/theme keywords
  *      c. well-known films in the mood's genres
@@ -20,19 +20,27 @@ import type { RecommendedMovie, RecommendationsResponse } from "@/types/recommen
  * 2. Score every candidate on taste, mood and quality using list data only.
  * 3. Load details (keywords, runtime) for the best ~50 and score them again,
  *    now with real evidence of tone.
- * 4. Pick the final list greedily, penalising near-duplicates so the result
+ * 4. Drop what doesn't suit the mood, then pick the final list greedily, penalising near-duplicates so the result
  *    is varied rather than twelve versions of the same film.
  */
 
-const WEIGHTS = { taste: 0.36, mood: 0.40, quality: 0.24 };
+// Quality is mostly a floor (MIN_RATING): rewarding it more fills every list
+// with the same all-time classics, whatever the user likes.
+const WEIGHTS = { taste: 0.40, mood: 0.45, quality: 0.15 };
+/** Among films that answer a specific request, mood only breaks ties. */
+const REQUEST_WEIGHTS = { taste: 0.35, mood: 0.15, quality: 0.50 };
+const MIN_RATING = 6.6;
 /** When the user asks for something specific, matching it is worth this share of the score. */
 const TEXT_WEIGHT = 0.45;
 
-const SEEDS_PER_ROUND = 6;
-const FINALISTS_UNSEEN = 40;
+const FINALISTS_UNSEEN = 50;
 const FINALISTS_SEEN = 12;
 const RESULTS_UNSEEN = 12;
 const RESULTS_SEEN = 8;
+/** Films with no link to the user's own favourites, list or request. */
+const MAX_GENERIC = 4;
+/** Shorter than this is a short film, not a plan for tonight. */
+const MIN_FEATURE_RUNTIME = 40;
 const MIN_VOTES = 80;
 /** Niche requests ("terror analógico") live among little-voted films. */
 const MIN_VOTES_TEXT = 15;
@@ -70,32 +78,22 @@ export type GenerateOptions = {
 
 // ─── Mood ───────────────────────────────────────────────────────────────────
 
-/**
- * Genre fit in [-1, 1]. The best matching genre sets the level, a second match
- * adds a little, and the worst clash subtracts in full — a drama that is also
- * a slasher is not a good "relaxed" pick however dramatic it is.
- */
-function moodGenreFit(genreIds: number[], mood: MoodProfile): number {
-  const weights = genreIds.map((id) => mood.genreWeights[id] ?? 0);
-  const positives = weights.filter((w) => w > 0).sort((a, b) => b - a);
-  const worst = Math.min(0, ...weights);
-  const value = (positives[0] ?? 0) + 0.25 * (positives[1] ?? 0) + worst;
-  return Math.max(-1, Math.min(1, value));
-}
-
 function moodScore(c: Candidate, mood: MoodProfile): number {
-  const genre = (moodGenreFit(c.movie.genre_ids, mood) + 1) / 2;
+  // Relative to the mood's strongest genre, so a secondary one (romance when
+  // happy) stays clearly behind the main one (comedy)
+  const strongest = Math.max(...Object.values(mood.genreWeights));
+  const genre = clamp01(moodGenreFit(c.movie.genre_ids, mood) / strongest);
+  let score: number;
 
   // Many films carry few or no tone keywords on TMDB, so a missing keyword is
-  // weak evidence against a film; a matching one is strong evidence for it.
+  // weak evidence against a film. A single match is weak too: tags are loose
+  // ("dystopia" on Fight Club), so genre leads and tags only add to it.
   // Before details load, surfacing through the keyword query is the only hint.
   if (c.keywordHits === undefined) {
-    return clamp01(0.7 * genre + (c.fromKeywords ? 0.2 : 0));
+    score = 0.8 * genre + (c.fromKeywords ? 0.08 : 0);
+  } else {
+    score = 0.8 * genre + 0.2 * Math.min(1, [0, 0.4, 0.8][c.keywordHits.length] ?? 1);
   }
-
-  const hits = c.keywordHits.length;
-  const keyword = hits === 1 ? 0.6 : hits === 2 ? 0.85 : 1;
-  let score = hits === 0 ? 0.7 * genre : 0.5 * genre + 0.5 * keyword;
 
   if (mood.idealRuntime && c.runtime && c.runtime > mood.idealRuntime.max) {
     score -= Math.min(0.25, (c.runtime - mood.idealRuntime.max) / 120);
@@ -157,7 +155,7 @@ const qualityScore = (movie: TMDBMovie) => clamp01((weightedRating(movie) - 5.8)
 function mainstreamPenalty(movie: TMDBMovie, profile: TasteProfile): number {
   if (!profile.typicalVotes) return 0;
   const ordersAbove = Math.log10(Math.max(movie.vote_count, 1)) - Math.log10(Math.max(profile.typicalVotes, 50));
-  return Math.max(0, Math.min(0.1, (ordersAbove - 1) * 0.08));
+  return Math.max(0, Math.min(0.2, (ordersAbove - 0.3) * 0.2));
 }
 
 // ─── Free text ──────────────────────────────────────────────────────────────
@@ -166,7 +164,10 @@ function mainstreamPenalty(movie: TMDBMovie, profile: TasteProfile): number {
 function textScore(c: Candidate, text: TextBoosts): number {
   const genreMatches = c.movie.genre_ids.filter((id) => text.genreIds.includes(id)).length;
   // "terror analógico" names a genre and a style: a found-footage comedy only half fits
-  const genreFactor = text.genreIds.length > 0 && genreMatches === 0 ? 0.5 : 1;
+  // Next to a named film, one shared tag isn't enough: the genres have to resemble it too
+  const unlikeReference = text.similarTo.length > 0 &&
+    !text.similarTo.some((ref) => genreSimilarity(c.movie.genre_ids, ref.genre_ids) >= 0.2);
+  const genreFactor = (text.genreIds.length > 0 && genreMatches === 0) || unlikeReference ? 0.5 : 1;
 
   if (c.text.example || c.text.person) return 1;
   if (c.textKeywordHits !== undefined && c.textKeywordHits > 0) {
@@ -198,6 +199,10 @@ const TEXT_CACHE_TTL_MS = 60 * 60 * 1000;
 const TEXT_CACHE_MAX = 300;
 const textCache = new Map<string, { at: number; boosts: TextBoosts }>();
 
+/** Whether any part of the name was actually typed. */
+const mentions = (typed: string, name: string) =>
+  name.toLowerCase().split(/\s+/).some((part) => part.length > 2 && typed.toLowerCase().includes(part));
+
 async function analyzeFreeText(freeText?: string): Promise<TextBoosts> {
   if (!freeText) return NO_TEXT;
 
@@ -215,6 +220,8 @@ async function analyzeFreeText(freeText?: string): Promise<TextBoosts> {
         genreIds: [...new Set([...ai.genreIds, ...rules.genreIds])].filter((id) => !ai.excludeGenreIds.includes(id)),
         keywords: [...new Set([...ai.keywords, ...rules.keywords])],
         examples: ai.examples.length > 0 ? ai.examples : rules.examples,
+        // "algo como Hereditary" is not a request for Ari Aster, though models like to add him
+        people: ai.similarTo.length > 0 ? ai.people.filter((p) => mentions(freeText, p)) : ai.people,
         excludeKeywords: [...new Set([...ai.excludeKeywords, ...rules.excludeKeywords])],
       });
       if (textCache.size >= TEXT_CACHE_MAX) textCache.delete(textCache.keys().next().value!);
@@ -226,19 +233,6 @@ async function analyzeFreeText(freeText?: string): Promise<TextBoosts> {
   }
   // Not cached: next time the model may be reachable and do better
   return resolveTextIntent(rules);
-}
-
-/** Seeds that suit tonight's mood go first; among equals, the better rated. */
-function pickSeeds(profile: TasteProfile, mood: MoodProfile, round: number): { seeds: SeedFilm[]; page: number } {
-  const ranked = [...(profile.seeds ?? [])].sort(
-    (a, b) =>
-      moodGenreFit(b.genreIds, mood) + 0.2 * (b.rating - 4) -
-      (moodGenreFit(a.genreIds, mood) + 0.2 * (a.rating - 4)),
-  );
-  // Rounds 0 and 1 read pages 1 and 2 of the best seeds; later rounds move on to the rest.
-  const offset = Math.floor(round / 2) * SEEDS_PER_ROUND;
-  const window = ranked.slice(offset, offset + SEEDS_PER_ROUND);
-  return { seeds: window.length > 0 ? window : ranked.slice(0, SEEDS_PER_ROUND), page: (round % 2) + 1 };
 }
 
 /** The mood's strongest genres, preferring the ones this user actually enjoys. */
@@ -308,7 +302,8 @@ async function retrieveCandidates(
   // Explicitly requested genres must hold for the keyword query too
   const explicitGenres = text.genreIds.length > 0 ? { with_genres: text.genreIds.slice(0, 2).join("|") } : {};
 
-  const { seeds: tasteSeeds, page: seedPage } = pickSeeds(profile, mood, round);
+  // TMDB has about two pages of recommendations per film; films already shown are excluded later
+  const seedPage = (round % 2) + 1;
 
   // e. The user's own list: films they already want to watch are the best
   //    possible pick when they fit tonight. The two that suit the mood best
@@ -321,7 +316,7 @@ async function retrieveCandidates(
         .slice(0, WATCHLIST_SEEDS)
         .map((m) => ({ tmdbId: m.id, title: m.title, rating: 3.5, genreIds: m.genre_ids, fromWatchlist: true }))
     : [];
-  const seeds = [...tasteSeeds, ...listSeeds];
+  const seeds = [...(profile.seeds ?? []), ...listSeeds];
 
   // d. What the user asked for in words. These queries ignore the mood's genres:
   //    "terror analógico" on a tired night still means analog horror.
@@ -335,11 +330,15 @@ async function retrieveCandidates(
           { ...textBase, ...explicitGenres, with_keywords: text.keywordIds.join("|"), sort_by: "vote_average.desc", "vote_count.gte": 60, page: round + 1 },
         ].map((params) => collect(discoverMovies(params), () => ({ text: { keywordSource: true } })))
       : []),
+    // The whole filmography at once: films already shown are excluded later
     ...text.people.map((person) =>
-      collect(
-        discoverMovies({ ...textBase, with_people: String(person.id), sort_by: "vote_count.desc", page: round + 1 }),
-        () => ({ text: { person: `${person.directs ? "De" : "Con"} ${person.name}` } }),
-      ),
+      getPersonMovies(person.id)
+        .then(({ directed, acted }) =>
+          (person.directs ? directed : acted).forEach((m) =>
+            add(m, { text: { person: `${person.directs ? "De" : "Con"} ${person.name}` } }),
+          ),
+        )
+        .catch(() => {}),
     ),
     // Films like the ones named, never the named films themselves
     ...[...text.similarTo, ...text.examples.slice(0, 3)].map((ref) =>
@@ -392,6 +391,7 @@ function passesHardFilters(c: Candidate, text: TextBoosts, excluded: Set<number>
     if (movie.vote_count < (fromText ? MIN_VOTES_TEXT : MIN_VOTES)) return false;
     // Matching the request doesn't excuse a film almost nobody liked
     if (fromText && !c.text.example && movie.vote_average < 5.5) return false;
+    if (!text.specific && weightedRating(movie) < MIN_RATING) return false;
   }
   if (movie.genre_ids.some((id) => text.excludeGenreIds.includes(id))) return false;
 
@@ -406,6 +406,7 @@ function passesHardFilters(c: Candidate, text: TextBoosts, excluded: Set<number>
 function passesRuntime(runtime: number | null | undefined, text: TextBoosts): boolean {
   if (!runtime) return true; // unknown runtime: don't punish the film for missing data
   const max = text.overrides["with_runtime.lte"];
+  if (runtime < MIN_FEATURE_RUNTIME && !(max && max <= MIN_FEATURE_RUNTIME)) return false;
   const min = text.overrides["with_runtime.gte"];
   return !(max && runtime > max) && !(min && runtime < min);
 }
@@ -419,17 +420,24 @@ function genreSimilarity(a: number[], b: number[]): number {
   return union === 0 ? 0 : shared / union;
 }
 
-/** Greedy pick: best remaining film, minus a penalty for resembling what's already chosen. */
+const isGeneric = (c: Candidate) =>
+  c.seeds.length === 0 && !c.onWatchlist && !c.text.example && !c.text.keywordSource && !c.text.person && !c.text.similarTo;
+
+/**
+ * Greedy pick: best remaining film, minus a penalty for resembling what's already
+ * chosen. Generic films are filler: past MAX_GENERIC they need to be clearly better.
+ */
 function diversify(ranked: Candidate[], count: number): Candidate[] {
   const picked: Candidate[] = [];
   const pool = [...ranked];
   while (picked.length < count && pool.length > 0) {
+    const enoughGeneric = picked.filter(isGeneric).length >= MAX_GENERIC;
     let bestIndex = 0;
     let bestValue = -Infinity;
     pool.forEach((c, i) => {
       const similarity = Math.max(0, ...picked.map((p) => genreSimilarity(c.movie.genre_ids, p.movie.genre_ids)));
       const sameSeed = picked.filter((p) => p.seeds[0] && p.seeds[0].tmdbId === c.seeds[0]?.tmdbId).length;
-      const value = c.score - 0.1 * similarity - 0.03 * sameSeed;
+      const value = c.score - 0.1 * similarity - 0.03 * sameSeed - (enoughGeneric && isGeneric(c) ? 0.12 : 0);
       if (value > bestValue) { bestValue = value; bestIndex = i; }
     });
     picked.push(pool.splice(bestIndex, 1)[0]);
@@ -524,7 +532,9 @@ export async function generateRecommendations(
 
   const excluded = new Set(excludeIds);
   const watched = new Set(tasteProfile.watchedTmdbIds);
-  const candidates = [...retrieved.values()].filter((c) => passesHardFilters(c, text, excluded));
+  const candidates = [...retrieved.values()].filter(
+    (c) => passesHardFilters(c, text, excluded) && (text.specific || suitsMood(c.movie.genre_ids, mood)),
+  );
 
   const rescore = (c: Candidate) => {
     const taste = tasteScore(c, affinity, maxAffinity, tasteProfile);
@@ -533,8 +543,9 @@ export async function generateRecommendations(
 
     const textFit = textScore(c, text);
 
-    let score = WEIGHTS.taste * taste + WEIGHTS.mood * moodFit + WEIGHTS.quality * quality
-      - mainstreamPenalty(c.movie, tasteProfile)
+    const weights = text.specific ? REQUEST_WEIGHTS : WEIGHTS;
+    let score = weights.taste * taste + weights.mood * moodFit + weights.quality * quality
+      - (text.specific ? 0 : mainstreamPenalty(c.movie, tasteProfile))
       + (c.onWatchlist ? WATCHLIST_BONUS : 0);
 
     // What the user asked for in words outranks what we inferred. A specific
@@ -542,10 +553,6 @@ export async function generateRecommendations(
     score = text.specific
       ? TEXT_WEIGHT * textFit + (1 - TEXT_WEIGHT) * score
       : score + 0.4 * textFit;
-
-    // A film that clashes with the mood is not rescued by being great or on-taste —
-    // unless it is exactly what was asked for.
-    if (textFit < 0.6 && moodGenreFit(c.movie.genre_ids, mood) <= -0.5) score *= 0.6;
 
     c.parts = { taste, mood: moodFit, quality, text: textFit };
     c.score = clamp01(score);
