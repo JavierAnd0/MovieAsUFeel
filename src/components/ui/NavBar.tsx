@@ -44,13 +44,13 @@ export default function NavBar({ onBack, backLabel = "Volver", center, right, fl
           {backLabel}
         </button>
       ) : (
-        <Link href="/" aria-label="MovieAsUFeel, inicio" className="rounded-lg">
+        <Link href="/" aria-label="MovieAsUFeel, inicio" className="flex h-11 items-center rounded-lg">
           <BrandLogo />
         </Link>
       )}
 
       {onBack && (
-        <Link href="/" aria-label="MovieAsUFeel, inicio" className="absolute left-1/2 hidden -translate-x-1/2 rounded-lg sm:block">
+        <Link href="/" aria-label="MovieAsUFeel, inicio" className="absolute left-1/2 hidden h-11 -translate-x-1/2 items-center rounded-lg sm:flex">
           <BrandLogo />
         </Link>
       )}

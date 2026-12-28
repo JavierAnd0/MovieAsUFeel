@@ -9,7 +9,7 @@
   --color-sala-2: #1a1612;
   --color-sala-3: #241f19;
   --color-pantalla: #efe7d6;
-  --color-humo: #9a9080;
+  --color-humo: #b8ae9d; /* light enough that humo/70 still reads at 4.5:1 */
   --color-laton: #cfa45e;
   --color-laton-oscuro: #a47a3c;
   --color-butaca: #9e3b34;
@@ -58,6 +58,11 @@ input, textarea, button, select {
   border-radius: 6px;
 }
 
+/* Step headings take focus so screen readers announce them; they aren't controls */
+h1:focus-visible {
+  outline: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
@@ -101,7 +106,7 @@ input, textarea, button, select {
     opacity: 0.4;
   }
   .btn-sm {
-    height: 2.25rem;
+    height: 2.75rem;
     padding: 0 0.875rem;
     font-size: 0.8125rem;
     border-radius: 0.625rem;
@@ -128,7 +133,7 @@ input, textarea, button, select {
   }
 
   .btn-icon {
-    width: 2.25rem;
+    width: 2.75rem;
     padding: 0;
   }
 
@@ -145,11 +150,11 @@ input, textarea, button, select {
     border: 1px solid var(--color-linea);
     border-radius: 0.75rem;
     color: var(--color-pantalla);
-    font-size: 0.9375rem;
+    font-size: 1rem; /* below 16px iOS zooms the page on focus */
     transition: border-color 0.2s, box-shadow 0.2s;
   }
   .field::placeholder {
-    color: rgb(154 144 128 / 0.7);
+    color: var(--color-humo);
   }
   .field:focus,
   .field:focus-visible {
@@ -174,6 +179,9 @@ input, textarea, button, select {
   button.chip {
     cursor: pointer;
     transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+  }
+  @media (pointer: coarse) {
+    button.chip { height: 2.75rem; padding: 0 0.875rem; }
   }
   button.chip:hover {
     color: var(--color-pantalla);

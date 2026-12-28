@@ -6,18 +6,26 @@ import MovieDetailModal from "./MovieDetailModal";
 import Icon from "@/components/ui/Icon";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 
-type SearchResult = {
+export type SearchResult = {
   id: number;
   title: string;
   year: string;
   posterPath: string | null;
 };
 
-export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean }) {
+type Props = {
+  autoFocus?: boolean;
+  /** Receives the chosen film instead of opening its details. */
+  onSelect?: (movie: SearchResult) => void;
+  label?: string;
+};
+
+export default function MovieSearch({ autoFocus = false, onSelect, label = "Buscar una película" }: Props) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(-1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -27,19 +35,25 @@ export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean
   // Debounced search; aborts in-flight requests so late responses never win.
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 2) { setResults([]); setOpen(false); return; }
+    if (q.length < 2) { setResults([]); setOpen(false); setLoading(false); return; }
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal: controller.signal });
+        if (!res.ok) throw new Error();
         const data = await res.json();
         setResults(data.results ?? []);
+        setFailed(false);
         setActive(-1);
         setOpen(true);
       } catch {
-        if (!controller.signal.aborted) setResults([]);
+        if (controller.signal.aborted) return;
+        setResults([]);
+        setFailed(true);
+        setActive(-1);
+        setOpen(true);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -57,17 +71,19 @@ export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean
   }, []);
 
   function select(result: SearchResult) {
-    setSelectedId(result.id);
+    if (onSelect) onSelect(result);
+    else setSelectedId(result.id);
     setQuery("");
     setOpen(false);
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    // Escape closes the list first; a second one reaches the surrounding dialog
+    if (e.key === "Escape" && open) { e.stopPropagation(); setOpen(false); return; }
     if (!open || results.length === 0) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setActive(i => (i + 1) % results.length); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setActive(i => (i <= 0 ? results.length - 1 : i - 1)); }
     else if (e.key === "Enter" && active >= 0) { e.preventDefault(); select(results[active]); }
-    else if (e.key === "Escape") setOpen(false);
   }
 
   const showEmpty = open && !loading && results.length === 0 && query.trim().length >= 2;
@@ -75,7 +91,7 @@ export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean
   return (
     <>
       <div ref={wrapRef} className="relative w-full">
-        <div className="field flex h-10 items-center gap-2 px-3 focus-within:border-laton/60 focus-within:shadow-[0_0_0_3px_rgba(207,164,94,0.12)]">
+        <div className="field flex h-11.5 items-center gap-2 px-3 focus-within:border-laton/60 focus-within:shadow-[0_0_0_3px_rgba(207,164,94,0.12)]">
           <Icon name="search" size={16} className="shrink-0 text-humo" />
           <input
             ref={inputRef}
@@ -84,23 +100,24 @@ export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean
             aria-expanded={open}
             aria-controls={listId}
             aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
-            aria-label="Buscar una película"
+            aria-label={label}
             value={query}
             autoFocus={autoFocus}
             onChange={e => setQuery(e.target.value)}
             onFocus={() => results.length > 0 && setOpen(true)}
             onKeyDown={onKeyDown}
-            placeholder="Buscar una película"
+            placeholder={label}
             autoComplete="off"
             spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-sm text-pantalla outline-none placeholder:text-humo/70 [&::-webkit-search-cancel-button]:hidden"
+            className="h-full min-w-0 flex-1 bg-transparent text-base text-pantalla outline-none placeholder:text-humo [&::-webkit-search-cancel-button]:hidden"
           />
           {loading && <span className="text-laton"><LoadingSpinner size={15} /></span>}
           {query && !loading && (
             <button
+              type="button"
               onClick={() => { setQuery(""); setResults([]); setOpen(false); inputRef.current?.focus(); }}
               aria-label="Borrar búsqueda"
-              className="shrink-0 rounded text-humo hover:text-pantalla"
+              className="-mr-3 grid size-11 shrink-0 place-items-center rounded text-humo hover:text-pantalla"
             >
               <Icon name="close" size={15} />
             </button>
@@ -119,7 +136,11 @@ export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean
               className="absolute left-0 right-0 top-[calc(100%+6px)] z-[200] max-h-[60vh] overflow-y-auto rounded-xl border border-linea-fuerte bg-sala-2 py-1 shadow-[0_24px_64px_rgba(0,0,0,0.7)]"
             >
               {showEmpty && (
-                <li className="px-4 py-3 text-sm text-humo">No encontramos «{query.trim()}». Prueba con el título original.</li>
+                <li role="alert" className="px-4 py-3 text-sm text-humo">
+                  {failed
+                    ? "La búsqueda no responde. Vuelve a intentarlo en un momento."
+                    : <>No encontramos «{query.trim()}». Prueba con el título original.</>}
+                </li>
               )}
               {results.map((r, i) => (
                 <li
@@ -149,7 +170,7 @@ export default function MovieSearch({ autoFocus = false }: { autoFocus?: boolean
         </AnimatePresence>
       </div>
 
-      <MovieDetailModal movieId={selectedId} onClose={() => setSelectedId(null)} />
+      {!onSelect && <MovieDetailModal movieId={selectedId} onClose={() => setSelectedId(null)} />}
     </>
   );
 }

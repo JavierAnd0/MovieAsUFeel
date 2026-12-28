@@ -15,9 +15,11 @@ type Props = {
   onLoad: () => void;
   onBack: () => void;
   onNext: () => void;
+  onNoLetterboxd: () => void;
+  headingRef: React.Ref<HTMLHeadingElement>;
 };
 
-export default function ConnectStep({ username, onUsernameChange, profile, loading, error, onLoad, onBack, onNext }: Props) {
+export default function ConnectStep({ username, onUsernameChange, profile, loading, error, onLoad, onBack, onNext, onNoLetterboxd, headingRef }: Props) {
   return (
     <div className="relative flex min-h-dvh flex-col px-4 pt-4 sm:px-6 sm:pt-6">
       <div className="light-spill" style={{ left: -160, top: -160, width: 620, height: 620, background: "rgba(207,164,94,0.10)" }} />
@@ -26,7 +28,7 @@ export default function ConnectStep({ username, onUsernameChange, profile, loadi
 
       <div className="relative z-10 mx-auto grid w-full max-w-5xl flex-1 items-center gap-10 py-12 md:grid-cols-[1.1fr_1fr] md:gap-16">
         <div>
-          <h1 className="font-display text-pantalla" style={{ fontSize: "clamp(52px, 7vw, 96px)" }}>
+          <h1 ref={headingRef} tabIndex={-1} className="font-display text-pantalla" style={{ fontSize: "clamp(52px, 7vw, 96px)" }}>
             Primero,<br />tu historial
           </h1>
           <p className="mt-5 max-w-sm text-[15px] leading-relaxed text-humo">
@@ -44,7 +46,7 @@ export default function ConnectStep({ username, onUsernameChange, profile, loadi
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
-                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 select-none text-sm text-humo/70">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 select-none text-base text-humo">
                   letterboxd.com/
                 </span>
                 <input
@@ -56,7 +58,7 @@ export default function ConnectStep({ username, onUsernameChange, profile, loadi
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  className="field h-12 pl-[7.45rem] pr-3"
+                  className="field h-12 pl-[8.4rem] pr-3"
                   aria-invalid={!!error}
                   aria-describedby={error ? "lb-error" : "lb-hint"}
                 />
@@ -101,9 +103,12 @@ export default function ConnectStep({ username, onUsernameChange, profile, loadi
           <button
             onClick={onNext}
             disabled={!profile || loading}
-            className={`btn btn-primary mt-4 h-13 w-full text-[15px] transition-opacity ${profile ? "" : "invisible"}`}
+            className={`btn btn-primary mt-4 h-13 w-full text-[15px] transition-opacity ${profile ? "" : "hidden"}`}
           >
             Elegir mi estado de ánimo
+          </button>
+          <button onClick={onNoLetterboxd} disabled={loading} className="btn mt-2 w-full text-humo hover:text-pantalla">
+            No uso Letterboxd
           </button>
         </div>
       </div>

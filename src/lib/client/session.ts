@@ -8,7 +8,9 @@ export const DRAFT_STORAGE_KEY = "movieasufeel_onboarding";
 export const RESULTS_STORAGE_KEY = "movieasufeel_results";
 
 export type ResultsQuery = {
+  /** Empty for people without Letterboxd, who are identified by `favoriteIds`. */
   username: string;
+  favoriteIds: number[];
   moods: MoodCategory[];
   freeText: string;
 };
@@ -17,13 +19,20 @@ export type StoredResults = ResultsQuery & {
   profile: TasteProfile;
   result: RecommendationsResponse;
   round: number;
+  /** Every film shown so far for this query, so "Ver otras" never repeats one. */
+  shownIds: number[];
 };
 
 // ─── Shareable results URL ──────────────────────────────────────────────────
 // /results?u=<letterboxd user>&m=happy,sad&t=<free text>
+// /results?f=<tmdb ids>&m=happy            (without Letterboxd)
 
-export function resultsHref({ username, moods, freeText }: ResultsQuery): string {
-  const params = new URLSearchParams({ u: username, m: moods.join(",") });
+export const MIN_FAVORITES = 3;
+export const MAX_FAVORITES = 5;
+
+export function resultsHref({ username, favoriteIds, moods, freeText }: ResultsQuery): string {
+  const params = new URLSearchParams(username ? { u: username } : { f: favoriteIds.join(",") });
+  params.set("m", moods.join(","));
   if (freeText.trim()) params.set("t", freeText.trim());
   return `/results?${params.toString()}`;
 }
@@ -34,12 +43,22 @@ export function parseResultsQuery(params: URLSearchParams): ResultsQuery | null 
     .split(",")
     .filter((m): m is MoodCategory => m in MOOD_MAP)
     .slice(0, 3);
-  if (!username || moods.length === 0) return null;
-  return { username, moods, freeText: params.get("t")?.slice(0, 500) ?? "" };
+  const favoriteIds = username ? [] : [...new Set(
+    (params.get("f") ?? "").split(",").map(Number).filter((id) => Number.isInteger(id) && id > 0)
+  )].slice(0, MAX_FAVORITES);
+  if ((!username && favoriteIds.length < MIN_FAVORITES) || moods.length === 0) return null;
+  return { username, favoriteIds, moods, freeText: params.get("t")?.slice(0, 500) ?? "" };
+}
+
+type Identity = Pick<ResultsQuery, "username" | "favoriteIds">;
+
+export function samePerson(a: Identity, b: Identity): boolean {
+  return a.username.toLowerCase() === b.username.toLowerCase()
+    && a.favoriteIds.join(",") === b.favoriteIds.join(",");
 }
 
 export function sameQuery(a: ResultsQuery, b: ResultsQuery): boolean {
-  return a.username.toLowerCase() === b.username.toLowerCase()
+  return samePerson(a, b)
     && a.moods.join(",") === b.moods.join(",")
     && a.freeText.trim() === b.freeText.trim();
 }
@@ -63,6 +82,67 @@ export function writeSession(key: string, value: unknown): void {
   }
 }
 
+// ─── The visitor's own profile (kept between visits) ────────────────────────
+// Only onboarding saves it. Opening someone else's link must never write here.
+
+const PROFILE_STORAGE_KEY = "movieasufeel_profile";
+const PROFILE_FRESH_MS = 24 * 60 * 60 * 1000;
+
+export type SavedProfile = Identity & { profile: TasteProfile; savedAt: number };
+
+export function readSavedProfile(): SavedProfile | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) ?? "null") as SavedProfile | null;
+    return saved?.profile && Array.isArray(saved.favoriteIds) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProfile(profile: TasteProfile, favoriteIds: number[] = []): void {
+  try {
+    const saved: SavedProfile = { username: profile.username, favoriteIds, profile, savedAt: Date.now() };
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(saved));
+  } catch {
+    // Storage full or blocked — the profile is simply asked for again next time.
+  }
+}
+
+/** Every key this app writes, in either storage, starts with this. */
+const APP_KEY_PREFIX = "movieasufeel_";
+
+function removeAppKeys(matches: (key: string) => boolean): void {
+  for (const storage of ["localStorage", "sessionStorage"] as const) {
+    try {
+      for (const key of Object.keys(window[storage])) {
+        if (key.startsWith(APP_KEY_PREFIX) && matches(key)) window[storage].removeItem(key);
+      }
+    } catch {
+      // Storage blocked: nothing was saved either.
+    }
+  }
+}
+
+/**
+ * Drops the profile and all that came from it (synced watchlist, draft, results),
+ * but keeps the films saved or marked as seen. Reload the page afterwards: the
+ * other stores hold copies in memory.
+ */
+export function forgetProfile(): void {
+  const derived = [PROFILE_STORAGE_KEY, "movieasufeel_letterboxd_watchlist", DRAFT_STORAGE_KEY, RESULTS_STORAGE_KEY];
+  removeAppKeys((key) => derived.includes(key));
+}
+
+/** Drops everything this app keeps in the browser. Reload the page afterwards. */
+export function clearAppData(): void {
+  removeAppKeys(() => true);
+}
+
+/** Older than a day: the Letterboxd diary may have new films, so refresh it. */
+export function isStale(saved: SavedProfile): boolean {
+  return Date.now() - saved.savedAt > PROFILE_FRESH_MS;
+}
+
 // ─── API calls ──────────────────────────────────────────────────────────────
 
 async function readJson(res: Response): Promise<{ error?: string } & Record<string, unknown>> {
@@ -82,6 +162,23 @@ export async function fetchProfile(username: string): Promise<TasteProfile> {
   }
   const data = await readJson(res);
   if (!res.ok) throw new Error(data.error ?? "No se pudo cargar el perfil.");
+  return data as unknown as TasteProfile;
+}
+
+/** Profile for someone without Letterboxd, built from a few favourite films. */
+export async function fetchFavoritesProfile(favoriteIds: number[]): Promise<TasteProfile> {
+  let res: Response;
+  try {
+    res = await fetch("/api/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ favoriteIds }),
+    });
+  } catch {
+    throw new Error("No hay conexión. Revisa tu red y vuelve a intentarlo.");
+  }
+  const data = await readJson(res);
+  if (!res.ok) throw new Error(data.error ?? "No se pudieron leer tus favoritas.");
   return data as unknown as TasteProfile;
 }
 

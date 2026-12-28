@@ -10,7 +10,7 @@ import { posterUrl } from "@/lib/tmdb/client";
 import type { RecommendedMovie } from "@/types/recommendation";
 
 /** The single best match, shown large: tonight's screening. */
-export default function FeaturedMovie({ movie, onSelect }: { movie: RecommendedMovie; onSelect: (id: number) => void }) {
+export default function FeaturedMovie({ movie, own, onSelect }: { movie: RecommendedMovie; own: boolean; onSelect: (id: number) => void }) {
   const imageUrl = posterUrl(movie.posterPath, "w500");
 
   return (
@@ -43,12 +43,13 @@ export default function FeaturedMovie({ movie, onSelect }: { movie: RecommendedM
         </button>
 
         <div className="flex flex-col justify-center">
-          <p className="text-sm font-medium text-laton">Tu mejor coincidencia</p>
-          <h2 id="featured-title" className="font-display mt-2 text-pantalla" style={{ fontSize: "clamp(40px, 5.5vw, 76px)" }}>
+          <p className="text-sm font-medium text-laton">{own ? "Tu mejor coincidencia" : "La mejor coincidencia"}</p>
+          <h2 id="featured-title" data-focus-fallback className="font-display mt-2 text-pantalla" style={{ fontSize: "clamp(40px, 5.5vw, 76px)" }}>
             {movie.title}
           </h2>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-humo">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-pantalla/75">
             {movie.year > 0 && <span>{movie.year}</span>}
+            {movie.runtime && <span>{movie.runtime} min</span>}
             <span className="inline-flex items-center gap-1">
               <Icon name="star" size={13} className="text-laton" /> {movie.voteAverage.toFixed(1)} en TMDB
             </span>
@@ -59,7 +60,7 @@ export default function FeaturedMovie({ movie, onSelect }: { movie: RecommendedM
           <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-pantalla/85">
             {movie.overview ? truncate(movie.overview, 280) : movie.blurb}
           </p>
-          {movie.overview && <p className="mt-3 max-w-xl text-sm italic text-humo">{movie.blurb}</p>}
+          {movie.overview && <p className="mt-3 max-w-xl text-sm italic text-pantalla/75">{movie.blurb}</p>}
 
           <div className="mt-6 flex flex-wrap gap-2">
             <button onClick={() => onSelect(movie.tmdbId)} className="btn btn-primary">
