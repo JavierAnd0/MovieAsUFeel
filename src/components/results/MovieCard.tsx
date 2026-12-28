@@ -3,6 +3,8 @@
 import Image from "next/image";
 import Icon from "@/components/ui/Icon";
 import SaveButton from "./SaveButton";
+import SeenButton from "./SeenButton";
+import { useSeen } from "@/lib/client/seen";
 import { posterUrl } from "@/lib/tmdb/client";
 import type { RecommendedMovie } from "@/types/recommendation";
 
@@ -31,6 +33,9 @@ export function MatchLabel({ score, className = "" }: { score: number; className
 
 export default function MovieCard({ movie, onSelect }: Props) {
   const imageUrl = posterUrl(movie.posterPath, "w342");
+  const { seenIds } = useSeen();
+  // Films in the Letterboxd diary are managed there, not here
+  const inDiary = movie.alreadySeen && !seenIds.includes(movie.tmdbId);
 
   return (
     <article className={`group relative ${movie.alreadySeen ? "opacity-70 hover:opacity-100" : ""} transition-opacity`}>
@@ -77,6 +82,7 @@ export default function MovieCard({ movie, onSelect }: Props) {
       </button>
 
       <SaveButton movie={toSaved(movie)} className="absolute right-2.5 top-2.5" />
+      {!inDiary && <SeenButton movie={movie} className="absolute right-2.5 top-[54px]" />}
     </article>
   );
 }

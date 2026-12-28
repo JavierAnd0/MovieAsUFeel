@@ -72,13 +72,15 @@ const THEME_RULES: Array<{ patterns: string[]; keywords: string[]; examples?: st
 // ─── Negation detection ────────────────────────────────────────────────────
 // Returns true if the keyword appears directly after a negation word
 // in the original text (within a ~35-char window).
-const NEGATION_WORDS = ["no ", "nada de ", "sin ", "evita ", "evitar ", "nada ", "tampoco "];
+// Whole words only: "coreano de venganza" is not "no … venganza".
+const NEGATION = /[^\p{L}](?:no|nada|sin|evita|evitar|tampoco)\s/u;
 
 function isNegated(lower: string, pattern: string): boolean {
   let idx = lower.indexOf(pattern);
   while (idx !== -1) {
-    const before = lower.slice(Math.max(0, idx - 35), idx);
-    if (NEGATION_WORDS.some((neg) => before.includes(neg))) return true;
+    // One extra character of context, to tell where the first word starts
+    const before = ` ${lower}`.slice(Math.max(0, idx - 35), idx + 1);
+    if (NEGATION.test(before)) return true;
     idx = lower.indexOf(pattern, idx + 1);
   }
   return false;
@@ -227,17 +229,17 @@ const OVERRIDE_RULES: OverrideRule[] = [
   },
   // 80s
   {
-    patterns: ["80s", "años 80", "ochenta", "1980"],
+    patterns: ["80s", "años 80", "los 80", "ochenta", "1980"],
     overrides: { "primary_release_date.gte": "1980-01-01", "primary_release_date.lte": "1989-12-31" },
   },
   // 90s
   {
-    patterns: ["90s", "años 90", "noventa", "1990"],
+    patterns: ["90s", "años 90", "los 90", "noventa", "1990"],
     overrides: { "primary_release_date.gte": "1990-01-01", "primary_release_date.lte": "1999-12-31" },
   },
   // 2000s
   {
-    patterns: ["2000s", "años 2000", "dos mil"],
+    patterns: ["2000s", "años 2000", "los 2000", "dos mil"],
     overrides: { "primary_release_date.gte": "2000-01-01", "primary_release_date.lte": "2009-12-31" },
   },
   // HIGH QUALITY / Award films

@@ -16,6 +16,8 @@ import {
   type StoredResults,
 } from "@/lib/client/session";
 import { gel } from "@/lib/mood/moodColors";
+import { getWatchlistIds } from "@/lib/client/watchlist";
+import { useSeen } from "@/lib/client/seen";
 import type { TasteProfile } from "@/types/letterboxd";
 import type { RecommendedMovie } from "@/types/recommendation";
 
@@ -44,6 +46,7 @@ function ResultsView() {
   const [activeGenre, setActiveGenre] = useState<string | null>(null);
   const [sort, setSort] = useState<SortKey>("match");
   const [showSeen, setShowSeen] = useState(false);
+  const { seenIds } = useSeen();
 
   // Load: session cache → draft profile → fetch profile. Works for shared links too.
   useEffect(() => {
@@ -62,7 +65,7 @@ function ResultsView() {
         const profile = draft?.profile && draft.profile.username.toLowerCase() === query.username.toLowerCase()
           ? draft.profile
           : await fetchProfile(query.username);
-        const result = await fetchRecommendations(profile, query.moods, query.freeText);
+        const result = await fetchRecommendations(profile, query.moods, query.freeText, { watchlistIds: getWatchlistIds() });
         if (cancelled) return;
         const data: StoredResults = { ...query, username: profile.username, profile, result, round: 0 };
         writeSession(RESULTS_STORAGE_KEY, data);
@@ -92,6 +95,7 @@ function ResultsView() {
       const result = await fetchRecommendations(data.profile, data.moods, data.freeText, {
         round,
         excludeIds: data.result.movies.map(m => m.tmdbId),
+        watchlistIds: getWatchlistIds(),
       });
       if (!result.movies.some(m => !m.alreadySeen)) {
         setNotice("No quedan más películas nuevas para esta combinación. Prueba con otro estado de ánimo.");
@@ -121,8 +125,10 @@ function ResultsView() {
   }
 
   const { profile, moods, freeText, result } = state.data;
-  const unseen = result.movies.filter(m => !m.alreadySeen);
-  const seen = result.movies.filter(m => m.alreadySeen);
+  // Marking a film as seen takes effect at once, without asking the server again
+  const movies = result.movies.map(m => (seenIds.includes(m.tmdbId) ? { ...m, alreadySeen: true } : m));
+  const unseen = movies.filter(m => !m.alreadySeen);
+  const seen = movies.filter(m => m.alreadySeen);
 
   if (unseen.length === 0 && seen.length === 0) {
     return (

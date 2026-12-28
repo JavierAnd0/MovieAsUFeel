@@ -49,14 +49,14 @@ export const MOOD_PROFILE: Record<MoodCategory, MoodProfile> = {
     keywordIds: [9748, 7002, 240, 13116, 10051, 200918],
   },
   thoughtful: {
-    genreWeights: { 18: 0.8, 878: 0.8, 9648: 0.7, 99: 0.5, 36: 0.5, 10751: -0.5, 28: -0.4, 35: -0.3, 27: -0.3 },
+    genreWeights: { 18: 0.8, 878: 0.8, 9648: 0.7, 99: 0.5, 36: 0.5, 10751: -0.5, 28: -0.6, 35: -0.3, 27: -0.3 },
     // philosophical, existentialism, moral dilemma, dystopia, meditative, identity, introspective
     keywordIds: [212737, 181324, 198423, 4565, 197056, 1284, 269808],
   },
   excited: {
     genreWeights: { 28: 1, 12: 1, 878: 0.6, 14: 0.6, 99: -0.6, 18: -0.3, 10749: -0.3 },
-    // space opera, superhero, chase, rescue mission, excited, exhilarated, heist
-    keywordIds: [161176, 9715, 3713, 11107, 325811, 325812, 10051],
+    // space opera, superhero, chase, rescue mission, exhilarated, heist
+    keywordIds: [161176, 9715, 3713, 11107, 325812, 10051],
   },
   tired: {
     genreWeights: { 35: 1, 16: 0.7, 10751: 0.6, 10749: 0.4, 12: 0.3, 27: -1, 10752: -0.9, 53: -0.6, 80: -0.5, 18: -0.3 },
@@ -65,6 +65,28 @@ export const MOOD_PROFILE: Record<MoodCategory, MoodProfile> = {
     idealRuntime: { max: 125 },
   },
 };
+
+/**
+ * Genre fit in [-1, 1]. The best matching genre sets the level, a second match
+ * adds a little, and the worst clash subtracts in full — a drama that is also
+ * a slasher is not a good "relaxed" pick however dramatic it is.
+ */
+export function moodGenreFit(genreIds: number[], mood: MoodProfile): number {
+  const weights = genreIds.map((id) => mood.genreWeights[id] ?? 0);
+  const positives = weights.filter((w) => w > 0).sort((a, b) => b - a);
+  const worst = Math.min(0, ...weights);
+  const value = (positives[0] ?? 0) + 0.25 * (positives[1] ?? 0) + worst;
+  return Math.max(-1, Math.min(1, value));
+}
+
+/**
+ * Whether the film's genres suit the mood at all. Relative to the mood's own
+ * strongest genre, because merging opposite moods flattens every weight.
+ */
+export function suitsMood(genreIds: number[], mood: MoodProfile): boolean {
+  const strongest = Math.max(...Object.values(mood.genreWeights));
+  return moodGenreFit(genreIds, mood) >= 0.4 * strongest;
+}
 
 /** Several moods at once: average the genre weights, pool the keywords. */
 export function mergeMoodProfiles(moods: MoodCategory[]): MoodProfile {
@@ -98,5 +120,5 @@ export const KEYWORD_LABEL: Record<number, string> = {
   212737: "filosofía", 181324: "existencialismo", 198423: "dilema moral", 4565: "distopía",
   197056: "ritmo contemplativo", 1284: "identidad", 269808: "introspección",
   161176: "ópera espacial", 9715: "superhéroes", 3713: "persecuciones", 11107: "misión de rescate",
-  325811: "emoción", 325812: "adrenalina",
+  325812: "adrenalina",
 };

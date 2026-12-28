@@ -56,11 +56,12 @@ async function resolveMovie(title: string): Promise<TMDBMovie | null> {
     // Only accept a film whose title really is what was written: a loose phrase
     // ("como para reír") must not turn into whatever TMDB ranks first.
     const wanted = normalize(query).split(" ");
+    const joined = wanted.join(""); // "Oldboy" is "Old Boy" on TMDB
     return res.results.find((m) =>
       m.vote_count >= 20 &&
       [m.title, m.original_title ?? ""].some((t) => {
         const words = normalize(t).split(" ");
-        return wanted.every((w) => words.includes(w));
+        return wanted.every((w) => words.includes(w)) || words.join("") === joined;
       }),
     ) ?? null;
   } catch {

@@ -1,4 +1,5 @@
 import { MOOD_MAP } from "@/lib/mood/moodMap";
+import { getSeenIds } from "./seen";
 import type { TasteProfile } from "@/types/letterboxd";
 import type { MoodCategory } from "@/types/mood";
 import type { RecommendationsResponse } from "@/types/recommendation";
@@ -88,7 +89,11 @@ export async function fetchRecommendations(
   profile: TasteProfile,
   moods: MoodCategory[],
   freeText: string,
-  { round = 0, excludeIds = [] }: { round?: number; excludeIds?: number[] } = {}
+  {
+    round = 0,
+    excludeIds = [],
+    watchlistIds = [],
+  }: { round?: number; excludeIds?: number[]; watchlistIds?: number[] } = {}
 ): Promise<RecommendationsResponse> {
   let res: Response;
   try {
@@ -96,10 +101,11 @@ export async function fetchRecommendations(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        tasteProfile: profile,
+        tasteProfile: { ...profile, watchedTmdbIds: [...new Set([...getSeenIds(), ...profile.watchedTmdbIds])] },
         moodInput: { categories: moods, freeText: freeText.trim() || undefined },
         round,
         excludeIds,
+        watchlistIds,
       }),
     });
   } catch {
