@@ -5,11 +5,11 @@ type RSSItem = {
   title?: string;
   link?: string;
   "letterboxd:watchedDate"?: string;
-  "letterboxd:memberRating"?: number;
-  "letterboxd:filmYear"?: number;
+  "letterboxd:memberRating"?: string;
+  "letterboxd:filmYear"?: string;
   "letterboxd:filmTitle"?: string;
   "letterboxd:memberLike"?: string;
-  "tmdb:movieId"?: number;
+  "tmdb:movieId"?: string;
 };
 
 export class LetterboxdNotFoundError extends Error {}
@@ -37,6 +37,7 @@ export function parseRSS(xml: string): WatchedFilm[] {
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: "",
+    parseTagValue: false, // a film titled "1917" must stay text
     isArray: (name) => name === "item",
   });
 
@@ -54,7 +55,6 @@ export function parseRSS(xml: string): WatchedFilm[] {
     if (!title) continue;
 
     const year = item["letterboxd:filmYear"] ?? extractYearFromTitle(item.title ?? "") ?? 0;
-    const rating = item["letterboxd:memberRating"];
     const watchedDate = item["letterboxd:watchedDate"] ?? "";
     const letterboxdUrl = item.link ?? "";
 
@@ -62,7 +62,7 @@ export function parseRSS(xml: string): WatchedFilm[] {
       title,
       year: Number(year),
       letterboxdUrl,
-      rating: rating ? Number(rating) : undefined,
+      rating: Number(item["letterboxd:memberRating"]) || undefined,
       liked: item["letterboxd:memberLike"] === "Yes",
       watchedDate,
       // Letterboxd publishes the TMDB id, so no fuzzy title matching is needed

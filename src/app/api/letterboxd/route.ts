@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchLetterboxdRSS, LetterboxdNotFoundError } from "@/lib/letterboxd/parser";
+import { normalizeUsername } from "@/lib/letterboxd/username";
 import { buildTasteProfile } from "@/lib/letterboxd/tasteProfile";
 
-const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{2,30}$/;
-
 export async function GET(req: NextRequest) {
-  const username = req.nextUrl.searchParams.get("username")?.trim();
+  const input = req.nextUrl.searchParams.get("username")?.trim();
 
-  if (!username) {
+  if (!input) {
     return NextResponse.json({ error: "Escribe tu usuario de Letterboxd." }, { status: 400 });
   }
 
-  if (!USERNAME_PATTERN.test(username)) {
-    return NextResponse.json({ error: "Ese usuario no es válido. Usa solo letras, números, guiones y guiones bajos." }, { status: 400 });
+  const username = normalizeUsername(input);
+  if (!username) {
+    return NextResponse.json({ error: "Ese usuario no es válido. Escribe tu nombre de usuario o pega el enlace a tu perfil." }, { status: 400 });
   }
 
   try {

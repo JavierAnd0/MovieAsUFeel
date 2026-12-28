@@ -8,7 +8,8 @@ import { LetterboxdNotFoundError } from "./parser";
  * watchlist pages (28 films each, most recently added first) and matches each
  * title + year on TMDB. It is the most fragile part of the app: if Letterboxd
  * changes its markup, parsing yields nothing and the watchlist is simply empty —
- * it never breaks recommendations.
+ * it never breaks recommendations. A failed request, though, is an error: an
+ * empty answer would replace the copy the browser already has.
  */
 export type WatchlistFilm = {
   tmdbId: number;
@@ -47,25 +48,24 @@ async function fetchPage(username: string, page: number): Promise<string | null>
     signal: AbortSignal.timeout(8000),
   });
   if (res.status === 404 && page === 1) throw new LetterboxdNotFoundError(`Letterboxd user "${username}" not found.`);
-  if (!res.ok) return null;
+  if (!res.ok) {
+    if (page === 1) throw new Error(`Could not fetch the Letterboxd watchlist (${res.status}).`);
+    return null;
+  }
   return res.text();
 }
 
 async function resolveOnTMDB(entry: { title: string; year?: number }): Promise<WatchlistFilm | null> {
-  try {
-    const res = await searchMovie(entry.title, entry.year);
-    const match = res.results[0];
-    if (!match) return null;
-    return {
-      tmdbId: match.id,
-      title: match.title || entry.title,
-      year: match.release_date ? Number(match.release_date.slice(0, 4)) : entry.year ?? 0,
-      posterPath: match.poster_path,
-      voteAverage: match.vote_average ? Math.round(match.vote_average * 10) / 10 : null,
-    };
-  } catch {
-    return null;
-  }
+  const res = await searchMovie(entry.title, entry.year);
+  const match = res.results[0];
+  if (!match) return null;
+  return {
+    tmdbId: match.id,
+    title: match.title || entry.title,
+    year: match.release_date ? Number(match.release_date.slice(0, 4)) : entry.year ?? 0,
+    posterPath: match.poster_path,
+    voteAverage: match.vote_average ? Math.round(match.vote_average * 10) / 10 : null,
+  };
 }
 
 export async function fetchLetterboxdWatchlist(username: string): Promise<WatchlistFilm[]> {
@@ -73,10 +73,14 @@ export async function fetchLetterboxdWatchlist(username: string): Promise<Watchl
   const cached = cache.get(key);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.films;
 
+  let incomplete = false;
   const entries: Array<{ title: string; year?: number }> = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const html = await fetchPage(username, page);
-    if (!html) break;
+    if (html === null) {
+      incomplete = true;
+      break;
+    }
     const found = parseEntries(html);
     entries.push(...found);
     // Stop when there is no next page (the last page has fewer films or no link to the next one)
@@ -85,11 +89,18 @@ export async function fetchLetterboxdWatchlist(username: string): Promise<Watchl
 
   const films: WatchlistFilm[] = [];
   for (let i = 0; i < entries.length; i += TMDB_BATCH) {
-    const batch = await Promise.all(entries.slice(i, i + TMDB_BATCH).map(resolveOnTMDB));
+    const batch = await Promise.all(entries.slice(i, i + TMDB_BATCH).map((entry) =>
+      resolveOnTMDB(entry).catch(() => {
+        incomplete = true;
+        return null;
+      }),
+    ));
     films.push(...batch.filter((f): f is WatchlistFilm => f !== null));
   }
 
+  if (incomplete && films.length === 0) throw new Error("No watchlist film could be looked up on TMDB.");
+
   const unique = [...new Map(films.map((f) => [f.tmdbId, f])).values()];
-  cache.set(key, { at: Date.now(), films: unique });
+  if (!incomplete) cache.set(key, { at: Date.now(), films: unique });
   return unique;
 }

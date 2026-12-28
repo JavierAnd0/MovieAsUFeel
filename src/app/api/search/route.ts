@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   }
 
   const key = process.env.TMDB_API_KEY;
-  if (!key) return NextResponse.json({ results: [] });
+  if (!key) return NextResponse.json({ error: "Servicio no configurado." }, { status: 500 });
 
   try {
     const url = new URL(`${BASE}/search/movie`);
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       signal: AbortSignal.timeout(6000),
     });
 
-    if (!res.ok) return NextResponse.json({ results: [] });
+    if (!res.ok) throw new Error(`TMDB returned ${res.status}`);
 
     const data = await res.json();
 
@@ -41,8 +41,9 @@ export async function GET(request: Request) {
       posterPath: m.poster_path ?? null,
     }));
 
-    return NextResponse.json({ results });
-  } catch {
-    return NextResponse.json({ results: [] });
+    return NextResponse.json({ results }, { headers: { "Cache-Control": "public, s-maxage=3600" } });
+  } catch (err) {
+    console.error("[/api/search] Lookup failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: "No se pudo buscar ahora mismo. Inténtalo de nuevo." }, { status: 502 });
   }
 }
